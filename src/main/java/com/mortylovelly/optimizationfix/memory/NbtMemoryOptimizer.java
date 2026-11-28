@@ -88,7 +88,8 @@ public final class NbtMemoryOptimizer {
 
         String modVersion = FabricLoader.getInstance().getModContainer("optimizationfix")
                 .map(container -> container.getMetadata().getVersion().getFriendlyString())
-                .orElse("unknown");\n        append(report, "OPTIMIZATIONFIX MEMORY REPORT (modVersion=" + modVersion + ")");
+                .orElse("unknown");
+        append(report, "OPTIMIZATIONFIX MEMORY REPORT (modVersion=" + modVersion + ")");
         append(report, "Effective switches: nbtStringValues=" + OptimizationFixConfig.deduplicateNbtStrings
                 + ", nbtCompoundKeys=" + OptimizationFixConfig.deduplicateNbtKeys
                 + " (configured=" + OptimizationFixConfig.deduplicateNbtKeysConfigured + ")"

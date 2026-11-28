@@ -47,8 +47,8 @@ public final class OptimizationFixCommands {
                                 OptimizationFix.LOGGER.warn("[OPTIMIZATIONFIX-STATS] {}", line);
                             }
                             OptimizationFix.LOGGER.warn("[OPTIMIZATIONFIX-STATS] Custom RAM log: {}", customLogPath);
-                            OptimizationFix.LOGGER.warn("========== OPTIMIZATIONFIX-STATS END ==========");
 
+                            OptimizationFix.LOGGER.warn("========== OPTIMIZATIONFIX-STATS END ==========");
                             context.getSource().sendFeedback(
                                     () -> Text.literal(visibleReport.toString()),
                                     false
@@ -90,6 +90,23 @@ public final class OptimizationFixCommands {
                                         )).executes(context -> {
                                             int seconds = IntegerArgumentType.getInteger(context, "seconds");
                                             String message = JfrMemoryProfiler.start(seconds);
+                                            context.getSource().sendFeedback(() -> Text.literal(message), false);
+                                            return 1;
+                                        })))
+                                .then(literal("retained")
+                                        .executes(context -> {
+                                            String message = JfrMemoryProfiler.startRetained(
+                                                    JfrMemoryProfiler.DEFAULT_DURATION_SECONDS
+                                            );
+                                            context.getSource().sendFeedback(() -> Text.literal(message), false);
+                                            return 1;
+                                        })
+                                        .then(argument("seconds", IntegerArgumentType.integer(
+                                                JfrMemoryProfiler.MIN_DURATION_SECONDS,
+                                                JfrMemoryProfiler.MAX_RETAINED_DURATION_SECONDS
+                                        )).executes(context -> {
+                                            int seconds = IntegerArgumentType.getInteger(context, "seconds");
+                                            String message = JfrMemoryProfiler.startRetained(seconds);
                                             context.getSource().sendFeedback(() -> Text.literal(message), false);
                                             return 1;
                                         })))

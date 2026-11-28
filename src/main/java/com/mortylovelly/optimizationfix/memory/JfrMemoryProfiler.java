@@ -21,24 +21,24 @@ import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.atomic.LongAdder;
 
 /**
- * Short, manually-triggered JFR allocation/GC profiler.
+ * Short, manually-triggered JFR profiler.
  *
- * The recording is bounded by duration, age, disk repository size and retained
- * profile count. It is never active by default.
+ * Allocation mode samples allocation pressure.
+ * Retained mode additionally asks JFR for class counts/sizes after real GCs.
+ * Neither mode requests a GC or takes a heap dump.
  */
 public final class JfrMemoryProfiler {
     public static final int DEFAULT_DURATION_SECONDS = 60;
     public static final int MIN_DURATION_SECONDS = 15;
     public static final int MAX_DURATION_SECONDS = 180;
+    public static final int MAX_RETAINED_DURATION_SECONDS = 90;
 
     private static final long MAX_RECORDING_BYTES = 128L * 1024L * 1024L;
     private static final int MAX_PROFILE_FILES = 5;
@@ -47,10 +47,23 @@ public final class JfrMemoryProfiler {
     private static final Path PROFILE_DIRECTORY = FabricLoader.getInstance().getGameDir()
             .resolve("logs").resolve("optimizationfix").resolve("profiles");
 
+    private enum ProfileMode {
+        ALLOCATIONS("allocations"),
+        RETAINED("retained");
+
+        private final String fileSuffix;
+
+        ProfileMode(String fileSuffix) {
+            this.fileSuffix = fileSuffix;
+        }
+    }
+
     private static Recording activeRecording;
     private static long stopAtNanos;
     private static Instant startedAt;
     private static int activeDurationSeconds;
+    private static ProfileMode activeMode;
+    private static boolean activeRetainedEventEnabled;
     private static boolean finalizing;
 
     private JfrMemoryProfiler() {
@@ -62,7 +75,19 @@ public final class JfrMemoryProfiler {
     }
 
     public static synchronized String start(int requestedSeconds) {
-        int seconds = Math.max(MIN_DURATION_SECONDS, Math.min(MAX_DURATION_SECONDS, requestedSeconds));
+        return startInternal(requestedSeconds, ProfileMode.ALLOCATIONS);
+    }
+
+    public static synchronized String startRetained(int requestedSeconds) {
+        return startInternal(requestedSeconds, ProfileMode.RETAINED);
+    }
+
+    private static String startInternal(int requestedSeconds, ProfileMode mode) {
+        int maximum = mode == ProfileMode.RETAINED
+                ? MAX_RETAINED_DURATION_SECONDS
+                : MAX_DURATION_SECONDS;
+        int seconds = Math.max(MIN_DURATION_SECONDS, Math.min(maximum, requestedSeconds));
+
         if (activeRecording != null) {
             return "A JFR profile is already running. " + status();
         }
@@ -74,9 +99,11 @@ public final class JfrMemoryProfiler {
         }
 
         Recording recording = null;
+        boolean retainedEventEnabled = false;
         try {
             recording = new Recording();
-            recording.setName("OptimizationFix-Memory-" + FILE_TIME.format(LocalDateTime.now()));
+            recording.setName("OptimizationFix-Memory-" + mode.fileSuffix + "-"
+                    + FILE_TIME.format(LocalDateTime.now()));
             recording.setToDisk(true);
             recording.setDumpOnExit(false);
             recording.setMaxAge(Duration.ofSeconds(seconds + 15L));
@@ -90,18 +117,40 @@ public final class JfrMemoryProfiler {
             recording.enable("jdk.ThreadAllocationStatistics")
                     .withPeriod(Duration.ofSeconds(1));
 
+            if (mode == ProfileMode.RETAINED) {
+                try {
+                    // This detailed event is disabled in standard JFR settings.
+                    // Enabling it is intentional and limited to this short manual mode.
+                    recording.enable("jdk.ObjectCountAfterGC");
+                    retainedEventEnabled = true;
+                } catch (IllegalArgumentException | SecurityException exception) {
+                    OptimizationFix.LOGGER.warn(
+                            "[OPTIMIZATIONFIX-JFR] ObjectCountAfterGC is unavailable in this JVM: {}",
+                            exception.toString()
+                    );
+                }
+            }
+
             recording.start();
             activeRecording = recording;
             startedAt = Instant.now();
             activeDurationSeconds = seconds;
+            activeMode = mode;
+            activeRetainedEventEnabled = retainedEventEnabled;
             stopAtNanos = System.nanoTime() + Duration.ofSeconds(seconds).toNanos();
 
             OptimizationFix.LOGGER.warn(
-                    "[OPTIMIZATIONFIX-JFR] Started bounded JFR memory profile: duration={}s, maxRecordingSize={} MiB, allocationSamples=150/s",
+                    "[OPTIMIZATIONFIX-JFR] Started bounded JFR {} profile: duration={}s, maxRecordingSize={} MiB, allocationSamples=150/s, ObjectCountAfterGC={}",
+                    mode.fileSuffix,
                     seconds,
-                    MAX_RECORDING_BYTES / 1048576L
+                    MAX_RECORDING_BYTES / 1048576L,
+                    retainedEventEnabled
             );
-            return "JFR memory profile started for " + seconds + " seconds. It records allocation samples and GC events; expect some profiling overhead. Stop early with /optimizationfix profile stop.";
+
+            if (mode == ProfileMode.RETAINED) {
+                return "JFR RETAINED profile started for " + seconds + " seconds. It additionally records class counts/sizes after real GC events; this detailed event can add GC overhead. No GC is forced. Stop with /optimizationfix profile stop.";
+            }
+            return "JFR allocation profile started for " + seconds + " seconds. It records allocation samples and GC events; expect some profiling overhead. Stop early with /optimizationfix profile stop.";
         } catch (RuntimeException | LinkageError exception) {
             if (recording != null) {
                 try {
@@ -136,18 +185,25 @@ public final class JfrMemoryProfiler {
         stopAtNanos = 0L;
         Instant profileStart = startedAt;
         int durationSeconds = activeDurationSeconds;
+        ProfileMode mode = activeMode == null ? ProfileMode.ALLOCATIONS : activeMode;
+        boolean retainedEventEnabled = activeRetainedEventEnabled;
         startedAt = null;
         activeDurationSeconds = 0;
+        activeMode = null;
+        activeRetainedEventEnabled = false;
         finalizing = true;
 
         Thread worker = new Thread(
-                () -> finalizeRecording(recording, profileStart, durationSeconds, reason),
+                () -> finalizeRecording(recording, profileStart, durationSeconds, mode,
+                        retainedEventEnabled, reason),
                 "OptimizationFix-JFR-Finalizer"
         );
         worker.setDaemon(true);
         worker.start();
 
-        return "JFR profile stop requested (" + reason + "). The bounded recording is being saved and analyzed in the background; the result will be written to logs/minecraft-ai-agent/custom/latest.log.";
+        return "JFR " + mode.fileSuffix + " profile stop requested (" + reason
+                + "). The bounded recording is being saved and analyzed on a worker thread; "
+                + "the summary will be written to logs/minecraft-ai-agent/custom/latest.log.";
     }
 
     public static synchronized String status() {
@@ -155,9 +211,12 @@ public final class JfrMemoryProfiler {
             long remainingNanos = Math.max(0L, stopAtNanos - System.nanoTime());
             long remainingSeconds = (remainingNanos + 999_999_999L) / 1_000_000_000L;
             long recordingSize = activeRecording.getSize();
-            return "JFR profile RUNNING: remaining=" + remainingSeconds
+            String mode = activeMode == null ? "unknown" : activeMode.fileSuffix;
+            return "JFR profile RUNNING: mode=" + mode
+                    + ", remaining=" + remainingSeconds
                     + "s, configuredDuration=" + activeDurationSeconds
-                    + "s, repositorySize=" + formatBytes(recordingSize)
+                    + "s, ObjectCountAfterGC=" + activeRetainedEventEnabled
+                    + ", repositorySize=" + formatBytes(recordingSize)
                     + ", maximum=" + formatBytes(MAX_RECORDING_BYTES);
         }
         return finalizing ? "JFR profile FINALIZING: writing .jfr file and analyzing its samples."
@@ -168,12 +227,15 @@ public final class JfrMemoryProfiler {
             Recording recording,
             Instant profileStart,
             int durationSeconds,
+            ProfileMode mode,
+            boolean retainedEventEnabled,
             String reason
     ) {
         Path recordingPath = null;
         try {
             Files.createDirectories(PROFILE_DIRECTORY);
-            String baseName = "optimizationfix-" + FILE_TIME.format(LocalDateTime.now());
+            String baseName = "optimizationfix-" + mode.fileSuffix + "-"
+                    + FILE_TIME.format(LocalDateTime.now());
             recordingPath = PROFILE_DIRECTORY.resolve(baseName + ".jfr");
             Path reportPath = PROFILE_DIRECTORY.resolve(baseName + ".txt");
 
@@ -185,7 +247,8 @@ public final class JfrMemoryProfiler {
             recording.dump(recordingPath);
             recording.close();
 
-            String report = analyze(recordingPath, profileStart, Instant.now(), durationSeconds, reason);
+            String report = analyze(recordingPath, profileStart, Instant.now(),
+                    durationSeconds, mode, retainedEventEnabled, reason);
             Files.writeString(reportPath, report, StandardCharsets.UTF_8);
             try {
                 CustomMemoryLogWriter.appendWarningReport(report);
@@ -227,10 +290,14 @@ public final class JfrMemoryProfiler {
             Instant profileStart,
             Instant profileEnd,
             int requestedDuration,
+            ProfileMode mode,
+            boolean retainedEventEnabled,
             String stopReason
     ) throws IOException {
         BoundedWeightCounter byClass = new BoundedWeightCounter(4096);
         BoundedWeightCounter bySite = new BoundedWeightCounter(4096);
+        ClassCensusSnapshot retainedCensus = new ClassCensusSnapshot();
+
         long allocationSamples = 0L;
         long sampledAllocationWeight = 0L;
         long gcCount = 0L;
@@ -239,6 +306,7 @@ public final class JfrMemoryProfiler {
         long lastHeapBeforeGc = -1L;
         long lastHeapAfterGc = -1L;
         long threadStatsEvents = 0L;
+        long retainedCensusRows = 0L;
 
         try (RecordingFile file = new RecordingFile(recordingPath)) {
             while (file.hasMoreEvents()) {
@@ -277,6 +345,14 @@ public final class JfrMemoryProfiler {
                     }
                 } else if ("jdk.ThreadAllocationStatistics".equals(eventName)) {
                     threadStatsEvents = saturatedAdd(threadStatsEvents, 1L);
+                } else if ("jdk.ObjectCountAfterGC".equals(eventName)) {
+                    retainedCensusRows = saturatedAdd(retainedCensusRows, 1L);
+                    if (event.hasField("gcId") && event.hasField("count") && event.hasField("totalSize")) {
+                        int gcId = event.getInt("gcId");
+                        long count = Math.max(0L, event.getLong("count"));
+                        long bytes = Math.max(0L, event.getLong("totalSize"));
+                        retainedCensus.add(gcId, recordedClassName(event), count, bytes);
+                    }
                 }
             }
         }
@@ -285,8 +361,9 @@ public final class JfrMemoryProfiler {
         Duration actualDuration = profileStart == null
                 ? Duration.ZERO
                 : Duration.between(profileStart, profileEnd);
-        StringBuilder report = new StringBuilder(4096);
+        StringBuilder report = new StringBuilder(5120);
         append(report, "OPTIMIZATIONFIX JFR MEMORY PROFILE");
+        append(report, "Mode: " + mode.fileSuffix);
         append(report, "Profile window: requested=" + requestedDuration + "s"
                 + ", actual=" + String.format(Locale.ROOT, "%.1fs", Math.max(0.0D, actualDuration.toMillis() / 1000.0D))
                 + ", stopReason=" + stopReason);
@@ -306,9 +383,31 @@ public final class JfrMemoryProfiler {
                 + ", lastHeapBeforeGC=" + formatBytes(lastHeapBeforeGc)
                 + ", lastHeapAfterGC=" + formatBytes(lastHeapAfterGc));
         append(report, "ThreadAllocationStatistics events=" + threadStatsEvents);
+
+        if (mode == ProfileMode.RETAINED) {
+            append(report, "ObjectCountAfterGC: enabled=" + retainedEventEnabled
+                    + ", eventRowsRead=" + retainedCensusRows
+                    + ", latestGcId=" + (retainedCensus.latestGcId() < 0 ? "none" : retainedCensus.latestGcId())
+                    + ", classGroups=" + retainedCensus.classGroups()
+                    + ", instancesInLatestSnapshot=" + retainedCensus.totalInstances()
+                    + ", bytesInLatestSnapshot=" + formatBytes(retainedCensus.totalBytes()));
+            append(report, "Top classes by bytes in the latest post-GC class census:");
+            appendCensusTop(report, retainedCensus.topClassesByBytes(15), false);
+            append(report, "Top classes by instance count in the latest post-GC class census:");
+            appendCensusTop(report, retainedCensus.topClassesByInstances(12), true);
+            if (!retainedEventEnabled) {
+                append(report, "Retained census unavailable: this JVM did not expose jdk.ObjectCountAfterGC.");
+            } else if (retainedCensusRows == 0L) {
+                append(report, "No ObjectCountAfterGC rows were recorded. No suitable GC occurred during the window, or this collector/JVM did not emit the detailed census. The profiler did not request a GC.");
+            } else {
+                append(report, "Retained census is the class count/size snapshot from the newest GC id recorded during this profile. It is not a root-path leak analysis and does not prove that any class is leaking.");
+            }
+        }
+
         append(report, "Interpretation: ObjectAllocationSample.weight is a statistical sample weight, NOT an exact byte-by-byte allocation log. Compare proportions and hot stacks; do not treat it as current retained heap.");
-        append(report, "Profiler overhead: allocation sampling with stack traces is enabled only during this requested short recording. It can affect timing; do not use the profile interval as an FPS/TPS benchmark.");
-        append(report, "Next step: open the .jfr file with Java Mission Control or send the .jfr file and this report for analysis. No heap dump, forced GC, chunk unload or world modification was performed.");
+        append(report, "Interpretation: ObjectCountAfterGC rows are the JVM's per-class counts and byte sizes after an actual GC. They are a class census snapshot, not per-mod attribution and not a GC-root/reference path.");
+        append(report, "Profiler overhead: allocation sampling with stack traces is enabled only during this requested short recording. Retained mode additionally enables a detailed per-class census after real GC events and can add GC pause/CPU overhead. Do not use either profile as an FPS/TPS benchmark.");
+        append(report, "No heap dump, forced garbage collection, chunk unload or world modification was performed.");
         return report.toString();
     }
 
@@ -373,6 +472,24 @@ public final class JfrMemoryProfiler {
         for (Map.Entry<String, Long> entry : values) {
             append(report, "  " + index++ + ". " + entry.getKey()
                     + " — " + formatBytes(entry.getValue()));
+        }
+    }
+
+    private static void appendCensusTop(
+            StringBuilder report,
+            List<Map.Entry<String, Long>> values,
+            boolean instanceCount
+    ) {
+        if (values.isEmpty()) {
+            append(report, "  No census rows available.");
+            return;
+        }
+        int index = 1;
+        for (Map.Entry<String, Long> entry : values) {
+            String amount = instanceCount
+                    ? Long.toString(entry.getValue()) + " instances"
+                    : formatBytes(entry.getValue());
+            append(report, "  " + index++ + ". " + entry.getKey() + " — " + amount);
         }
     }
 

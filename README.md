@@ -3,12 +3,78 @@
 **Optimization Fix** — memory optimization and measurement mod for **Minecraft 1.20.1 / Fabric / Java 17**.
 
 - Mod ID: `optimizationfix`
-- Current version: `0.4.0`
+- Current version: `0.5.0`
 - Repository: https://github.com/Mortylovelly/Fix-test
+
+## 0.5.0 — Retained heap class census
+
+### 1. New retained mode
+
+Run:
+
+```
+/optimizationfix profile retained
+```
+
+By default, this records for 60 seconds. A shorter/longer bounded interval can be selected:
+
+```
+/optimizationfix profile retained 45
+/optimizationfix profile status
+/optimizationfix profile stop
+```
+
+Retained mode keeps the allocation and GC events from 0.4.0 and additionally enables `jdk.ObjectCountAfterGC`. The latter is a detailed JFR event and is disabled in standard JFR defaults. It reports per-class object instance counts and total bytes after an actual garbage collection.
+
+The retained profile is capped at 90 seconds and 128 MiB. It is intentionally separate from the ordinary allocation profile because a class census can add GC CPU/pause overhead. It is never active automatically.
+
+**No garbage collection is requested by the mod.** If the JVM does not run a suitable GC during the recording window, the report states that no post-GC census was captured. Do not trigger `System.gc()` merely to make this report appear.
+
+### 2. What the retained report contains
+
+- number of `ObjectCountAfterGC` rows read;
+- newest GC id captured;
+- distinct class groups;
+- total instances and bytes in that newest snapshot;
+- top classes by retained bytes;
+- top classes by instance count.
+
+The aggregation deliberately keeps only the **newest GC id**. It does not sum the same live heap across multiple garbage collections. Aggregation is bounded to 4096 class groups.
+
+The event covers all JVM classes: vanilla Minecraft, Fabric, mods and libraries. It does **not** attribute retained bytes to a mod automatically. A class name may reveal its package/origin, but a shared Java/JVM class can be used by many mods.
+
+This is a class census, not a path-to-GC-roots report. A large class count does not prove a memory leak. To identify a leak, compare repeated stable-load snapshots over time and investigate objects that continue to accumulate. The retained census does not replace a heap dump or a specialized leak analysis.
+
+### 3. Allocation mode remains available
+
+```
+/optimizationfix profile start
+/optimizationfix profile start 90
+/optimizationfix profile status
+/optimizationfix profile stop
+```
+
+This mode is capped at 180 seconds and continues to measure allocation samples and GC without enabling the detailed post-GC class census.
+
+### 4. Output
+
+Both modes save:
+- `logs/optimizationfix/profiles/optimizationfix-*.jfr`
+- `logs/optimizationfix/profiles/optimizationfix-*.txt`
+
+The text summary is also appended to `logs/minecraft-ai-agent/custom/latest.log` as WARN entries. Only the five newest completed `.jfr` profiles are retained.
+
+### 5. JFR interpretation and overhead
+
+`jdk.ObjectAllocationSample.weight` is a statistical sample weight, not an exact log of every Java `new`, and not current retained heap. Use it to compare allocation pressure by class and stack.
+
+`jdk.ObjectCountAfterGC` gives class counts and sizes after a real GC. It is a point-in-time census; it does not identify which field/mod retains the instances or prove a leak. The event is intentionally opt-in because it is a detailed GC event. Retained mode can have more GC overhead, so it must not be used as an FPS/TPS benchmark.
+
+No heap dump, OldObjectSample GC-root path, forced GC, chunk unload or world modification is performed.
 
 ## 0.4.0 — On-demand JFR allocation profiler
 
-### 1. Short, manual profiling sessions
+### Short, manual profiling sessions
 
 Start with:
 
@@ -34,35 +100,15 @@ The recording is written to disk and bounded to 128 MiB plus a duration/age cap.
 
 At stop, writing and analysis run on a small daemon worker so parsing the JFR file does not run on the server tick thread. The profile is also stopped when the server is stopping or when its requested duration expires.
 
-### 2. What the profile summary means
+### What the allocation profile reports
 
-The summary reports:
 - count of allocation samples;
 - total `ObjectAllocationSample.weight` grouped by object class;
 - top allocation sites, using the first non-JDK stack frame;
 - GC event count and total / longest reported pauses;
 - last recorded heap usage before and after GC, when those events exist.
 
-**Important:** JFR allocation sampling is statistical. The `weight` field represents the allocation pressure attributed to a sample; it is not an exact log of every Java `new`, and it is not current retained heap. Use it to compare hot classes and stack proportions, then use Mission Control to inspect details. A profile interval can add overhead and should not be used as an FPS/TPS benchmark.
-
-No heap dump or old-object/GC-root tracing is requested. This avoids collecting a much more invasive and potentially expensive leak investigation by default.
-
-### 3. Commands
-
-Permission level 2:
-- `/optimizationfix stats` — current NBT + Memory Budget Governor report, including JFR profiler status.
-- `/optimizationfix trim` — clears only Optimization Fix's own weak lookup indexes.
-- `/optimizationfix profile` — shows current JFR profiler state.
-- `/optimizationfix profile start` — starts a 60-second recording.
-- `/optimizationfix profile start <15-180>` — starts a recording for that many seconds.
-- `/optimizationfix profile stop` — stops early, saves and analyzes the recording.
-- `/optimizationfix profile status` — reports remaining time or finalization state.
-- `/optimizationfix reload` — reloads Optimization Fix config.
-
-Output paths:
-- `logs/optimizationfix/profiles/optimizationfix-*.jfr`
-- `logs/optimizationfix/profiles/optimizationfix-*.txt`
-- `logs/minecraft-ai-agent/custom/latest.log`
+**Important:** JFR allocation sampling is statistical. The `weight` field represents the allocation pressure attributed to a sample; it is not an exact log of every Java `new`, and it is not current retained heap. Use it to compare hot classes and stack proportions, then use Mission Control to inspect details.
 
 ## 0.3.0 — Memory Budget Governor
 
@@ -120,7 +166,8 @@ The report distinguishes:
 - direct/mapped buffers and system physical RAM;
 - approximate thread-allocation rate;
 - loaded chunks and theoretical vertical section slots;
-- sampled allocation classes and stacks from optional JFR profiles.
+- sampled allocation classes/stacks from JFR;
+- latest post-GC class counts/sizes from retained mode.
 
 Estimated duplicate bytes are **not measured freed RAM**, not a reduction in current heap, and not a promise that the garbage collector reclaimed those bytes. The original input Java String exists before `NbtString.of` is called. No single metric should be subtracted from another across heap, process virtual memory, physical RAM, GPU memory or caches.
 
@@ -153,6 +200,18 @@ governor.heap_rearm_percent=0.80
 governor.trim_own_caches_on_critical=true
 telemetry.track_thread_allocations=true
 ```
+
+## Commands
+
+Permission level 2:
+- `/optimizationfix stats` — current NBT + Memory Budget Governor report, including JFR profiler status.
+- `/optimizationfix trim` — clears only Optimization Fix's own weak lookup indexes.
+- `/optimizationfix profile` — shows current JFR profiler state.
+- `/optimizationfix profile start [15-180]` — starts allocation mode.
+- `/optimizationfix profile retained [15-90]` — starts detailed post-GC class census mode.
+- `/optimizationfix profile stop` — stops early, saves and analyzes the recording.
+- `/optimizationfix profile status` — reports remaining time or finalization state.
+- `/optimizationfix reload` — reloads Optimization Fix config.
 
 ## Build and verification
 

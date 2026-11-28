@@ -1,5 +1,7 @@
 package com.mortylovelly.optimizationfix.memory;
 
+import jdk.jfr.Event;
+import jdk.jfr.Name;
 import jdk.jfr.Recording;
 import jdk.jfr.consumer.RecordingFile;
 import org.junit.jupiter.api.Test;
@@ -7,11 +9,14 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JfrRecordingExporterTest {
+    @Name("optimizationfix.TestEvent")
+    static class TestEvent extends Event {
+    }
+
     @TempDir
     Path temporaryDirectory;
 
@@ -23,14 +28,21 @@ class JfrRecordingExporterTest {
         try (Recording recording = new Recording()) {
             recording.setToDisk(false);
             recording.setMaxSize(16L * 1024L * 1024L);
-            recording.enable("jdk.ThreadAllocationStatistics")
-                    .withPeriod(Duration.ofMillis(100));
+            recording.enable(TestEvent.class);
             recording.start();
-            // Give the periodic JFR event time to be emitted; no GC is requested.
-            Thread.sleep(450L);
+
+            // Commit known events so the test does not depend on periodic events or GC.
+            for (int i = 0; i < 10; i++) {
+                new TestEvent().commit();
+            }
             recording.stop();
 
-            exportedBytes = JfrRecordingExporter.dumpVerified(recording, output);
+            try {
+                exportedBytes = JfrRecordingExporter.dumpVerified(recording, output);
+            } catch (Exception exception) {
+                System.err.println("[JFR-EXPORT-TEST] " + exception);
+                throw exception;
+            }
         }
 
         assertTrue(exportedBytes > 0L, "JFR export must not be empty");

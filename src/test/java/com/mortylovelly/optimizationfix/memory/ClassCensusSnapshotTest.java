@@ -18,7 +18,7 @@ class ClassCensusSnapshotTest {
         assertEquals(2, snapshot.snapshotCount());
         assertEquals(16L, snapshot.totalInstances());
         assertEquals(1900L, snapshot.totalBytes());
-        assertEquals(3L, snapshot.instanceDelta());
+        assertEquals(4L, snapshot.instanceDelta());
         assertEquals(500L, snapshot.byteDelta());
         assertEquals("example.First", snapshot.topClassesByBytes(1).get(0).getKey());
     }

@@ -104,7 +104,7 @@ public final class JfrMemoryProfiler {
             recording = new Recording();
             recording.setName("OptimizationFix-Memory-" + mode.fileSuffix + "-"
                     + FILE_TIME.format(LocalDateTime.now()));
-            recording.setToDisk(true);
+            // Keep the bounded recording in memory while it is active. The 128 MiB cap\n            // bounds this temporary profiler overhead and avoids relying on the\n            // external JFR disk repository during a long-running game session.\n            recording.setToDisk(false);
             recording.setDumpOnExit(false);
             recording.setMaxAge(Duration.ofSeconds(seconds + 15L));
             recording.setMaxSize(MAX_RECORDING_BYTES);
@@ -239,12 +239,24 @@ public final class JfrMemoryProfiler {
             recordingPath = PROFILE_DIRECTORY.resolve(baseName + ".jfr");
             Path reportPath = PROFILE_DIRECTORY.resolve(baseName + ".txt");
 
+            long repositorySizeBeforeStop = recording.getSize();
+            jdk.jfr.RecordingState stateBeforeStop = recording.getState();
             try {
-                recording.stop();
-            } catch (IllegalStateException ignored) {
-                // It may already have stopped if the JVM is shutting down.
+                if (stateBeforeStop == jdk.jfr.RecordingState.RUNNING) {
+                    recording.stop();
+                }
+            } catch (IllegalStateException exception) {
+                OptimizationFix.LOGGER.warn(
+                        "[OPTIMIZATIONFIX-JFR] Recording.stop reported state change during finalization: {}",
+                        exception.toString()
+                );
             }
-            recording.dump(recordingPath);
+            long repositorySizeAfterStop = recording.getSize();
+            long exportedBytes = JfrRecordingExporter.dumpVerified(recording, recordingPath);
+            OptimizationFix.LOGGER.warn(
+                    "[OPTIMIZATIONFIX-JFR] Export verified: stateBeforeStop={}, repositoryBytesBeforeStop={}, repositoryBytesAfterStop={}, exportedBytes={}, mode={}",
+                    stateBeforeStop, repositorySizeBeforeStop, repositorySizeAfterStop, exportedBytes, mode.fileSuffix
+            );
             recording.close();
 
             String report = analyze(recordingPath, profileStart, Instant.now(),
@@ -294,6 +306,12 @@ public final class JfrMemoryProfiler {
             boolean retainedEventEnabled,
             String stopReason
     ) throws IOException {
+        long inputBytes = Files.isRegularFile(recordingPath) ? Files.size(recordingPath) : 0L;
+        if (inputBytes <= 0L) {
+            throw new IOException("Refusing to analyze empty or missing JFR recording: "
+                    + recordingPath.toAbsolutePath() + " (bytes=" + inputBytes + ")");
+        }
+
         BoundedWeightCounter byClass = new BoundedWeightCounter(4096);
         BoundedWeightCounter bySite = new BoundedWeightCounter(4096);
         ClassCensusSnapshot retainedCensus = new ClassCensusSnapshot();

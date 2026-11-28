@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "optimizationfix",
+  "version": "${version}",
+  "name": "Optimization Fix",
+  "description": "Bounded memory optimizations for NBT strings and compound keys in Minecraft 1.20.1.",
+  "authors": ["Mortylovelly"],
+  "contact": {
+    "sources": "https://github.com/Mortylovelly/Fix-test"
+  },
+  "license": "MIT",
+  "environment": "*",
+  "mixins": [
+    "optimizationfix.mixins.json"
+  ],
+  "entrypoints": {
+    "main": [
+      "com.mortylovelly.optimizationfix.OptimizationFix"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.17.2",
+    "minecraft": "1.20.1",
+    "java": ">=17",
+    "fabric-api": ">=0.92.12+1.20.1"
+  }
+}

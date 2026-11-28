@@ -10,14 +10,14 @@
 
 The first full user-modpack runtime test on 2026-11-28 exposed that both allocation and retained JFR recordings were saved as zero-byte files. Version 0.7.1 addresses the persistence path:
 
-- JFR recording is kept in memory while active, with the existing 128 MiB maximum size and duration/age limits.
+- JFR recording remains disk-backed so stopped recordings retain their chunks for export. The repository is bounded by the existing 128 MiB maximum size and duration/age limits.
 - Finalization records the JFR state and repository size before/after stop.
 - Export first uses Recording.dump; if the output is missing/empty, it retries through Recording.getStream.
 - Export refuses to pass an empty file to RecordingFile and reports dump/stream failure details.
 - A Java 17 JFR integration test starts a bounded recording, exports it, checks non-zero size, and reads all events back.
 - The memory stats now report the actual installed mod version instead of the stale v0.3.0 label.
 
-The in-memory recording can temporarily use up to the configured 128 MiB profile cap. Profiling remains manual only. CI success is not a substitute for repeating the recording in the full user modpack; runtime verification of 0.7.1 remains pending until that test succeeds.
+Profiling remains manual only. In-memory JFR recordings are not suitable here because JFR discards their data when stopped and they cannot be exported afterward; the implementation explicitly keeps disk persistence enabled. CI success is not a substitute for repeating the recording in the full user modpack; runtime verification of 0.7.1 remains pending until that test succeeds.
 
 ## 0.7.0 — Bounded retained-census history
 

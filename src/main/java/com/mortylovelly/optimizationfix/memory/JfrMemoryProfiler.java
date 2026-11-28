@@ -104,10 +104,10 @@ public final class JfrMemoryProfiler {
             recording = new Recording();
             recording.setName("OptimizationFix-Memory-" + mode.fileSuffix + "-"
                     + FILE_TIME.format(LocalDateTime.now()));
-            // Keep the bounded recording in memory while it is active. The 128 MiB cap
-            // bounds this temporary profiler overhead and avoids relying on the
-            // external JFR disk repository during a long-running game session.
-            recording.setToDisk(false);
+            // Keep JFR disk persistence enabled: in-memory recordings discard their
+            // data when stopped and cannot be exported afterward. The repository
+            // remains bounded by the configured size and age limits below.
+            recording.setToDisk(true);
             recording.setDumpOnExit(false);
             recording.setMaxAge(Duration.ofSeconds(seconds + 15L));
             recording.setMaxSize(MAX_RECORDING_BYTES);

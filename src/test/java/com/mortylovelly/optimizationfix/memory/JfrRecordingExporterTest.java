@@ -26,7 +26,7 @@ class JfrRecordingExporterTest {
         long exportedBytes;
 
         try (Recording recording = new Recording()) {
-            recording.setToDisk(false);
+            recording.setToDisk(true);
             recording.setMaxSize(16L * 1024L * 1024L);
             recording.enable(TestEvent.class);
             recording.start();

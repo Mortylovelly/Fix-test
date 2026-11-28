@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "package": "com.mortylovelly.optimizationfix.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": [
+    "NbtStringMixin",
+    "NbtCompoundMixin",
+    "NbtCompoundStorageMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

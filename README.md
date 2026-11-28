@@ -3,25 +3,26 @@
 **Optimization Fix** — memory optimization and measurement mod for **Minecraft 1.20.1 / Fabric / Java 17**.
 
 - Mod ID: `optimizationfix`
-- Current version: `0.6.0`
+- Current version: `0.7.0`
 - Repository: https://github.com/Mortylovelly/Fix-test
+
+## 0.7.0 — Bounded retained-census history
+
+Retained profiling now keeps the newest four distinct `jdk.ObjectCountAfterGC` GC-id snapshots instead of discarding all but the newest one.
+
+The report includes:
+- number of retained census snapshots and their first/latest GC IDs;
+- total instances and bytes in the newest snapshot;
+- signed change in total instances and bytes from the oldest retained snapshot to the newest;
+- top classes by retained bytes and instance count in the newest snapshot.
+
+Each GC ID is an independent whole-heap census. The implementation never adds counts or bytes across GC IDs. The history is bounded to four snapshots and 4096 class groups per snapshot. Older events outside the retained GC-id window are ignored.
+
+**Interpretation limit:** a positive delta in one short profile does not prove a leak. Different GC types and heap conditions can change the post-GC census. Compare multiple retained profiles under the same world, activity, duration and GC pattern. The profiler still never requests GC, takes a heap dump, or changes the world.
 
 ## 0.6.0 — GC heap usage trend
 
-The profiler now pairs `jdk.GCHeapSummary` events by their `gcId` and keeps a bounded window of the newest 128 GC IDs. This avoids treating a "before GC" row from one collection as the matching "after GC" row from another.
-
-The report includes:
-- number of before-GC and after-GC rows;
-- number of GC IDs for which both phases were captured;
-- earliest and latest post-GC heap usage in the retained window;
-- signed change from the first to latest post-GC snapshot;
-- minimum and maximum post-GC heap usage in that window.
-
-This information is included in both allocation and retained profiles because both already record `jdk.GCHeapSummary`. It is collected only while a user-started profile is running; no continuous tick-time tracking was added.
-
-**Interpretation limit:** this is total heap usage after each recorded collection, not an old-generation-only live-set measurement. Young, mixed and full collections can produce different post-GC values. A positive first-to-latest change in one short profile does not prove a leak. Compare multiple runs under the same world, route, duration, GC pattern and mod configuration.
-
-The profiler still does not request garbage collection, unload chunks, alter the world or change memory settings.
+The profiler pairs `jdk.GCHeapSummary` events by their `gcId` and keeps a bounded window of the newest 128 GC IDs. The report includes first/latest post-GC heap usage, signed change, minimum and maximum. This is total heap after GC, not old-generation-only live set.
 
 ## 0.5.0 — Retained heap class census
 

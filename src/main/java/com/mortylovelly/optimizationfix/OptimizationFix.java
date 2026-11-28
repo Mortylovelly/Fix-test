@@ -2,6 +2,7 @@ package com.mortylovelly.optimizationfix;
 
 import com.mortylovelly.optimizationfix.command.OptimizationFixCommands;
 import com.mortylovelly.optimizationfix.config.OptimizationFixConfig;
+import com.mortylovelly.optimizationfix.memory.MemoryBudgetGovernor;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import org.slf4j.Logger;
@@ -14,14 +15,16 @@ public final class OptimizationFix implements ModInitializer {
     @Override
     public void onInitialize() {
         OptimizationFixConfig.load();
+        MemoryBudgetGovernor.initialize();
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
             OptimizationFixCommands.register(dispatcher)
         );
         LOGGER.info(
-            "Optimization Fix initialized: nbtStringDedup={}, nbtKeyDedup={}, compactNbtCompoundMaps={}",
+            "Optimization Fix initialized: nbtStringDedup={}, nbtKeyDedup={}, compactNbtCompoundMaps={}, memoryGovernor={}",
             OptimizationFixConfig.deduplicateNbtStrings,
             OptimizationFixConfig.deduplicateNbtKeys,
-            OptimizationFixConfig.compactNbtCompoundMaps
+            OptimizationFixConfig.compactNbtCompoundMaps,
+            OptimizationFixConfig.memoryGovernorEnabled
         );
     }
 }

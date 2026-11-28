@@ -1,100 +1,112 @@
 # Optimization Fix
 
-**Optimization Fix** — memory-focused мод для **Minecraft 1.20.1 / Fabric / Java 17**.
+**Optimization Fix** — memory optimization and measurement mod for **Minecraft 1.20.1 / Fabric / Java 17**.
 
 - Mod ID: `optimizationfix`
-- Current version: `0.2.0`
+- Current version: `0.3.0`
 - Repository: https://github.com/Mortylovelly/Fix-test
 
-## What 0.2.0 changes
+## 0.3.0 — Memory Budget Governor
 
-### 1. Pre-allocation NBT string lookup
+### 1. Continuous, low-frequency memory telemetry
 
-The mod now checks the bounded weak interner at the HEAD of `NbtString.of(String)`. If an equal live NBT value is already present, the existing `NbtString` is returned before vanilla creates another wrapper object. On a miss, the vanilla-created value is indexed at RETURN. A race between threads is resolved by returning the canonical value.
+The governor samples every 200 server ticks by default (about 10 seconds at 20 TPS). It records:
 
-The report counts pre-factory hits separately. This count is the exact number of `NbtString` wrapper constructions skipped by the fast path. It does not mean the input Java String was never allocated.
+- JVM heap used / committed / maximum and pressure percentage;
+- individual JVM memory pools, including old generation, metaspace and code cache where available;
+- direct and mapped NIO buffer pools;
+- total/free physical system RAM;
+- JVM process committed virtual memory and process CPU load, where the OS JVM bean exposes them;
+- live Java thread count and GC count/time;
+- approximate Java allocation rate from HotSpot per-thread allocation counters;
+- dimensions, loaded chunk count, vanilla ServerChunkManager pending tasks, minimum/maximum Y and vertical section span;
+- installed versions of ModernFix, FerriteCore, C2ME, Distant Horizons and Big Globe.
 
-### 2. Bounded weak interners
+Allocation-rate sampling enables HotSpot's per-thread allocation counters if supported. The counter sum covers currently visible Java threads; threads that terminate between samples can make the rate a lower bound. It is not an allocation profiler and does not identify classes or call sites.
 
-NBT string values and, when not already handled by ModernFix, compound keys use separate bounded Guava caches with weak values. Hash collisions are checked using full string equality. Unequal values are never merged. Weak references allow unused values to be garbage-collected; cache eviction only lowers future hit rate.
+### 2. Bounded automatic pressure response
 
-Default limits remain 4,096 entries per interner and 128 characters per indexed value.
+Default thresholds:
+- warning at 85% of maximum JVM heap;
+- critical at 92%;
+- re-arm after heap usage falls to 80%.
 
-### 3. Adaptive NBT compound maps
+On the first critical sample in a pressure episode, the governor can clear only Optimization Fix's own bounded weak-value interner indexes. It does not delete NBT values or world data. Because interner values are weak references, the reclaimed amount is limited to index metadata; this is a safety valve, not a bulk-heap reclamation technique. It can reduce future deduplication hits until the indexes refill.
 
-The experiment is enabled in the Optimization Fix config by default. Newly created compounds use a compact array-backed map while they contain up to eight distinct keys. When a ninth distinct key is added, the map promotes once to a fastutil open-addressing hash map. This keeps small compounds compact without forcing linear-time lookup on larger compounds.
+The governor does **not** call `System.gc()`, unload chunks/entities, change view or simulation distance, reduce world height, clear other mods' caches, or modify world generation/gameplay.
 
-**Automatic compatibility:** if ModernFix is installed and `mixin.perf.nbt_memory_usage` is active (the default in the 1.20.1 configuration), Optimization Fix skips both its own compound-key and adaptive-map mixins. ModernFix already provides the overlapping implementation: key-name deduplication and an array map for very small compounds. The independent `NbtString` value interner remains active.
+### 3. Chunk and tall-world visibility
 
-The Mixin plugin caches this decision at startup. Compound mixins are fail-closed until Optimization Fix has loaded and checked the config. The report states whether ModernFix was detected, whether its patch is active, and which Optimization Fix features are active.
+For each server dimension, the report shows loaded chunks, vanilla chunk-manager pending tasks, bottom Y, exclusive top Y, vertical sections per chunk, and:
 
-### 4. Memory-effect report and custom RAM log
+`loadedChunkSectionSlots = loadedChunks × verticalSectionsPerChunk`
 
-Run:
+This last value is a *capacity/span indicator*, not a count of non-empty or allocated chunk sections. It helps compare standard and tall dimensions without walking every block or chunk.
 
-```
-/optimizationfix stats
-```
+C2ME's private executor queue is not exposed by the vanilla ServerChunkManager counter, so the mod does not pretend that this counter represents the entire C2ME backlog. Distant Horizons' private LOD cache is also not cleared or measured through an unsupported internal API. The report detects whether those mods are installed and makes this boundary explicit.
 
-The report is printed in chat and in the regular Minecraft log with the searchable marker `[OPTIMIZATIONFIX-STATS]`. It is also appended as `[WARN]` entries to the Minecraft AI Agent custom memory log:
+### 4. Commands
 
-```
-logs/minecraft-ai-agent/custom/latest.log
-```
+Permission level 2:
+- `/optimizationfix stats` — captures a fresh report, prints it to the normal log with `[OPTIMIZATIONFIX-STATS]`, and appends every line to `logs/minecraft-ai-agent/custom/latest.log` as WARN entries. Rotation uses `.1` and `.2`.
+- `/optimizationfix trim` — manually clears only Optimization Fix's own weak lookup indexes; logs the operation to the same custom RAM log.
+- `/optimizationfix reload` — reloads the config. Governor settings apply immediately. Mixin compatibility decisions remain fixed until restart.
 
-The existing Minecraft AI Agent custom-log overlay can filter the entries by WARN and copy them. The file rotates using the same `latest.log.1` and `latest.log.2` names.
+### 5. NBT optimizations retained from 0.2.0
 
-The report includes:
-- NBT lookups, early hits, misses, late race reuses, indexes, collisions, skipped values and live cache entries;
-- effective and configured states of the NBT value/key/adaptive-map optimizations;
-- exact count of NBT string wrapper allocations avoided by the pre-factory cache hit;
-- estimated duplicate object-graph bytes not retained, based on the active Java 17 HotSpot layout options;
-- count of compact maps created and promoted to hash maps;
-- current JVM heap used/committed/max, old generation and GC totals;
-- G1 string-deduplication JVM flag state;
-- ModernFix overlap/compatibility state.
+- Pre-allocation lookup for `NbtString.of(String)`: a cache hit returns the canonical NBT wrapper before vanilla constructs another wrapper.
+- Separate bounded weak-value interners for NBT string values and compound keys. Default maximum: 4096 hash entries per type; maximum indexed string length: 128 characters.
+- Optional adaptive NBT compound backing map: compact array map through eight distinct keys, then one-time promotion to a hash map.
+- ModernFix overlap detection: when ModernFix's `mixin.perf.nbt_memory_usage` is active or defaults to active, Optimization Fix suppresses its duplicate NBT compound key/map mixins. The independent `NbtString` value interner remains enabled.
 
-**Important measurement limits:** the avoided-object-graph byte count is a cumulative estimate, not measured freed RAM, not instantaneous heap reduction, and not a promise that the garbage collector has reclaimed that amount. The original input String already exists before `NbtString.of` is called. The estimate uses a UTF-16-sized string payload as a conservative upper bound; Latin-1 Compact Strings use less. The JVM heap/GC values are a point-in-time snapshot. No forced GC is triggered.
+The adaptive compound-map experiment is still experimental where ModernFix does not already provide the overlapping optimization. Third-party mods that assume the concrete backing-map type may be incompatible. Test it in a copy of the world/modpack.
 
-### 5. JVM string deduplication advice
+### 6. Interpreting effectiveness
 
-If the report shows G1 and `UseStringDeduplication=false`, an optional Java 17 launch flag is:
+The report distinguishes:
+- exact count of NBT string wrapper allocations avoided by pre-factory hits;
+- cumulative estimated duplicate object-graph bytes not retained;
+- current JVM heap and GC counters;
+- direct/mapped buffers and system physical RAM;
+- approximate thread-allocation rate;
+- loaded chunks and theoretical vertical section slots.
+
+The estimated duplicate bytes are **not measured freed RAM**, not a reduction in current heap, and not a promise that the garbage collector reclaimed those bytes. The original input Java String exists before `NbtString.of` is called. No single metric should be subtracted from another across heap, process virtual memory, physical RAM, GPU memory or caches.
+
+For Native Memory Tracking, start the game with `-XX:NativeMemoryTracking=summary`. Java 17 requires this at JVM startup; a mod cannot enable it retroactively. When enabled, use the JDK's `jcmd <pid> VM.native_memory summary` for the detailed NMT report. `NativeMemoryTracking=off` is shown explicitly if it is not enabled.
+
+If the NBT report shows G1 and `UseStringDeduplication=false`, optional Java 17 launch flag:
 
 ```
 -XX:+UseStringDeduplication
 ```
 
-This must be set in the launcher before Minecraft starts; a mod cannot safely toggle it at runtime. Test it against your pack and compare GC/heap telemetry before and after.
+This is a JVM startup option, not a runtime mod toggle. Benchmark it against the real modpack before keeping it.
 
 ## Config
 
 File: `config/optimizationfix.properties`
 
 ```properties
-config.version=2
+config.version=3
 nbt.deduplicate_strings=true
 nbt.deduplicate_compound_keys=true
 experimental.compact_compound_maps=true
 interner.max_entries_per_type=4096
 interner.max_string_length=128
+governor.enabled=true
+governor.interval_ticks=200
+governor.heap_warn_percent=0.85
+governor.heap_critical_percent=0.92
+governor.heap_rearm_percent=0.80
+governor.trim_own_caches_on_critical=true
+telemetry.track_thread_allocations=true
 ```
 
-The config migrates old 0.1.0 files to enable the requested adaptive-map experiment. The ModernFix compatibility check suppresses the overlapping mixins when ModernFix already supplies the feature. After editing ModernFix's setting, restart the game; mixin decisions are made at startup.
-
-Commands (permission level 2):
-- `/optimizationfix stats` — report, WARN entries and custom RAM log append.
-- `/optimizationfix reload` — reloads Optimization Fix config and resets interner counters. Mixin compatibility decisions are fixed at startup.
-
-## Scope and compatibility
-
-The mod only changes NBT string canonicalization and, where not already handled by ModernFix, the storage implementation of new NBT compounds. It does not modify world generation, entity spawning, rendering, ticking, chunk loading, game rules or player data values.
-
-Vanilla Minecraft already caches numeric NBT scalar values; this mod does not add a redundant second cache for those types. FerriteCore and ModernFix also implement optimizations in other memory-heavy areas; duplicating those systems here would add overhead and compatibility risk.
-
-The design uses bounded caches and weak values rather than unbounded global pools. The custom NBT map is still experimental because third-party mods may make assumptions about the concrete backing-map type. With ModernFix's NBT patch enabled, this experiment is not applied by this mod.
+Thresholds are fractions, so `0.85` means 85%. Interval is clamped between 40 and 1200 ticks. Invalid/out-of-range values are corrected to safe bounds.
 
 ## Build and verification
 
-Minecraft 1.20.1, Fabric Loader 0.19.5, Fabric API 0.92.12+1.20.1, Yarn 1.20.1+build.10, Java 17. GitHub Actions runs `./gradlew build --no-daemon`, including unit tests.
+Target: Minecraft 1.20.1, Fabric Loader 0.19.5, Fabric API 0.92.12+1.20.1, Yarn 1.20.1+build.10, Java 17. GitHub Actions runs `./gradlew build --no-daemon`, including unit tests.
 
-A successful CI build verifies compilation and tests; it does not replace a runtime test in the full modpack. Compare the new report before/after a controlled world session to measure the real heap and GC impact.
+A successful CI build verifies compilation and unit tests; it does not replace a runtime test in the full modpack. Compare repeated `/optimizationfix stats` reports in the same world and under the same load before/after installation.

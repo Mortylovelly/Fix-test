@@ -15,6 +15,8 @@ public final class NbtMemoryOptimizer {
     private static volatile WeakValueInterner<String> nbtKeyInterner = createKeyInterner(4096, 128);
     private static final LongAdder compactCompoundMapCount = new LongAdder();
     private static final LongAdder promotedCompoundMapCount = new LongAdder();
+    private static final LongAdder ownCacheTrimCount = new LongAdder();
+    private static final LongAdder ownCacheEntriesDropped = new LongAdder();
 
     private NbtMemoryOptimizer() {
     }
@@ -57,6 +59,19 @@ public final class NbtMemoryOptimizer {
         return existing != null ? existing : nbtKeyInterner.indexOrGet(key);
     }
 
+    /**
+     * Safely drops only weak lookup-index entries owned by Optimization Fix.
+     * It does not delete NBT values, world data, or references held by Minecraft.
+     */
+    public static long trimOwnCaches() {
+        WeakValueInterner<NbtString> strings = nbtStringInterner;
+        WeakValueInterner<String> keys = nbtKeyInterner;
+        long dropped = strings.clearEntries() + keys.clearEntries();
+        ownCacheTrimCount.increment();
+        ownCacheEntriesDropped.add(dropped);
+        return dropped;
+    }
+
     public static void recordCompactCompoundMap() {
         compactCompoundMapCount.increment();
     }
@@ -68,9 +83,9 @@ public final class NbtMemoryOptimizer {
     public static String getStatistics() {
         WeakValueInterner<NbtString> strings = nbtStringInterner;
         WeakValueInterner<String> keys = nbtKeyInterner;
-        StringBuilder report = new StringBuilder(2400);
+        StringBuilder report = new StringBuilder(2600);
 
-        append(report, "OPTIMIZATIONFIX MEMORY REPORT v0.2.0");
+        append(report, "OPTIMIZATIONFIX MEMORY REPORT v0.3.0");
         append(report, "Effective switches: nbtStringValues=" + OptimizationFixConfig.deduplicateNbtStrings
                 + ", nbtCompoundKeys=" + OptimizationFixConfig.deduplicateNbtKeys
                 + " (configured=" + OptimizationFixConfig.deduplicateNbtKeysConfigured + ")"
@@ -103,6 +118,9 @@ public final class NbtMemoryOptimizer {
         append(report, "Adaptive NBT maps: compact maps created=" + compactCompoundMapCount.sum()
                 + ", promoted to hash maps=" + promotedCompoundMapCount.sum()
                 + ", promotion threshold=8 distinct keys");
+        append(report, "Own weak-index trims: count=" + ownCacheTrimCount.sum()
+                + ", index entries dropped=" + ownCacheEntriesDropped.sum()
+                + " (weak values/data remain owned by normal game references)");
         append(report, "ModernFix: detected=" + OptimizationFixConfig.modernFixDetected
                 + ", nbt_memory_usage=" + OptimizationFixConfig.modernFixNbtMemoryUsage
                 + ", source=" + OptimizationFixConfig.modernFixCompatibilitySource

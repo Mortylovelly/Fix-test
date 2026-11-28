@@ -12,7 +12,7 @@ import java.nio.file.Path;
 import java.util.Properties;
 
 public final class OptimizationFixConfig {
-    private static final int CONFIG_VERSION = 2;
+    private static final int CONFIG_VERSION = 3;
     private static final Path CONFIG_PATH =
             FabricLoader.getInstance().getConfigDir().resolve("optimizationfix.properties");
 
@@ -26,6 +26,14 @@ public final class OptimizationFixConfig {
     public static volatile boolean modernFixDetected;
     public static volatile boolean modernFixNbtMemoryUsage;
     public static volatile String modernFixCompatibilitySource = "not checked";
+
+    public static volatile boolean memoryGovernorEnabled = true;
+    public static volatile int telemetryIntervalTicks = 200;
+    public static volatile double heapWarningThreshold = 0.85D;
+    public static volatile double heapCriticalThreshold = 0.92D;
+    public static volatile double heapRearmThreshold = 0.80D;
+    public static volatile boolean trimOwnCachesOnCritical = true;
+    public static volatile boolean trackThreadAllocations = true;
 
     private static volatile int maxHashEntries = 4096;
     private static volatile int maxStringLength = 128;
@@ -54,11 +62,27 @@ public final class OptimizationFixConfig {
         }
 
         int oldVersion = readInt(properties, "config.version", 0);
-        if (oldVersion < CONFIG_VERSION) {
+        if (oldVersion < 2) {
             properties.setProperty("experimental.compact_compound_maps", "true");
+            needsWrite = true;
+        }
+        if (oldVersion < CONFIG_VERSION) {
             properties.setProperty("config.version", Integer.toString(CONFIG_VERSION));
             needsWrite = true;
         }
+
+        setDefault(properties, "nbt.deduplicate_strings", "true");
+        setDefault(properties, "nbt.deduplicate_compound_keys", "true");
+        setDefault(properties, "experimental.compact_compound_maps", "true");
+        setDefault(properties, "interner.max_entries_per_type", "4096");
+        setDefault(properties, "interner.max_string_length", "128");
+        setDefault(properties, "governor.enabled", "true");
+        setDefault(properties, "governor.interval_ticks", "200");
+        setDefault(properties, "governor.heap_warn_percent", "0.85");
+        setDefault(properties, "governor.heap_critical_percent", "0.92");
+        setDefault(properties, "governor.heap_rearm_percent", "0.80");
+        setDefault(properties, "governor.trim_own_caches_on_critical", "true");
+        setDefault(properties, "telemetry.track_thread_allocations", "true");
 
         if (needsWrite) {
             try (Writer writer = Files.newBufferedWriter(CONFIG_PATH)) {
@@ -76,6 +100,20 @@ public final class OptimizationFixConfig {
         maxHashEntries = clamp(readInt(properties, "interner.max_entries_per_type", 4096), 256, 32768);
         maxStringLength = clamp(readInt(properties, "interner.max_string_length", 128), 8, 1024);
 
+        memoryGovernorEnabled = readBoolean(properties, "governor.enabled", true);
+        telemetryIntervalTicks = clamp(readInt(properties, "governor.interval_ticks", 200), 40, 1200);
+        heapWarningThreshold = clamp(readDouble(properties, "governor.heap_warn_percent", 0.85D), 0.50D, 0.98D);
+        heapCriticalThreshold = clamp(readDouble(properties, "governor.heap_critical_percent", 0.92D), 0.55D, 0.99D);
+        if (heapCriticalThreshold <= heapWarningThreshold) {
+            heapCriticalThreshold = Math.min(0.99D, heapWarningThreshold + 0.05D);
+        }
+        heapRearmThreshold = clamp(readDouble(properties, "governor.heap_rearm_percent", 0.80D), 0.40D, 0.94D);
+        if (heapRearmThreshold >= heapWarningThreshold) {
+            heapRearmThreshold = Math.max(0.40D, heapWarningThreshold - 0.05D);
+        }
+        trimOwnCachesOnCritical = readBoolean(properties, "governor.trim_own_caches_on_critical", true);
+        trackThreadAllocations = readBoolean(properties, "telemetry.track_thread_allocations", true);
+
         ModernFixCompatibility.Status compatibility = ModernFixCompatibility.inspect();
         modernFixDetected = compatibility.detected();
         modernFixNbtMemoryUsage = compatibility.nbtMemoryUsageActive();
@@ -87,12 +125,17 @@ public final class OptimizationFixConfig {
 
         NbtMemoryOptimizer.configure(maxHashEntries, maxStringLength);
         OptimizationFix.LOGGER.info(
-                "Loaded config: strings={}, keys={} (configured={}), compactMaps={} (configured={}), ModernFix={}, ModernFix NBT patch={} ({})",
+                "Loaded config: strings={}, keys={} (configured={}), compactMaps={} (configured={}), governor={}, sampleTicks={}, heapWarn={}, heapCritical={}, autoTrim={}, ModernFix={}, ModernFix NBT patch={} ({})",
                 deduplicateNbtStrings,
                 deduplicateNbtKeys,
                 deduplicateNbtKeysConfigured,
                 compactNbtCompoundMaps,
                 compactNbtCompoundMapsConfigured,
+                memoryGovernorEnabled,
+                telemetryIntervalTicks,
+                heapWarningThreshold,
+                heapCriticalThreshold,
+                trimOwnCachesOnCritical,
                 modernFixDetected,
                 modernFixNbtMemoryUsage,
                 modernFixCompatibilitySource
@@ -106,6 +149,19 @@ public final class OptimizationFixConfig {
         properties.setProperty("experimental.compact_compound_maps", "true");
         properties.setProperty("interner.max_entries_per_type", "4096");
         properties.setProperty("interner.max_string_length", "128");
+        properties.setProperty("governor.enabled", "true");
+        properties.setProperty("governor.interval_ticks", "200");
+        properties.setProperty("governor.heap_warn_percent", "0.85");
+        properties.setProperty("governor.heap_critical_percent", "0.92");
+        properties.setProperty("governor.heap_rearm_percent", "0.80");
+        properties.setProperty("governor.trim_own_caches_on_critical", "true");
+        properties.setProperty("telemetry.track_thread_allocations", "true");
+    }
+
+    private static void setDefault(Properties properties, String key, String value) {
+        if (!properties.containsKey(key)) {
+            properties.setProperty(key, value);
+        }
     }
 
     private static boolean readBoolean(Properties properties, String key, boolean fallback) {
@@ -124,7 +180,23 @@ public final class OptimizationFixConfig {
         }
     }
 
+    private static double readDouble(Properties properties, String key, double fallback) {
+        String value = properties.getProperty(key);
+        if (value == null) return fallback;
+        try {
+            double parsed = Double.parseDouble(value.trim());
+            return Double.isFinite(parsed) ? parsed : fallback;
+        } catch (NumberFormatException ignored) {
+            OptimizationFix.LOGGER.warn("Invalid decimal for config key '{}'; using {}", key, fallback);
+            return fallback;
+        }
+    }
+
     private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    private static double clamp(double value, double min, double max) {
         return Math.max(min, Math.min(max, value));
     }
 

@@ -169,6 +169,17 @@ public final class WeakValueInterner<T> {
     public long getEstimatedAvoidedBytes() { return estimatedAvoidedBytes.sum(); }
     public long getEntryCount() { entries.cleanUp(); return entries.size(); }
 
+    /**
+     * Drops only this interner's lookup index. Referenced NBT/String values are weak
+     * values and are not deleted or modified by this operation.
+     */
+    public long clearEntries() {
+        long previousEntries = getEntryCount();
+        entries.invalidateAll();
+        entries.cleanUp();
+        return previousEntries;
+    }
+
     public long getLiveEntryCount() {
         entries.cleanUp();
         long count = 0L;

@@ -3,6 +3,7 @@ package com.mortylovelly.optimizationfix.command;
 import com.mortylovelly.optimizationfix.OptimizationFix;
 import com.mortylovelly.optimizationfix.config.OptimizationFixConfig;
 import com.mortylovelly.optimizationfix.log.CustomMemoryLogWriter;
+import com.mortylovelly.optimizationfix.memory.MemoryBudgetGovernor;
 import com.mortylovelly.optimizationfix.memory.NbtMemoryOptimizer;
 import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.server.command.ServerCommandSource;
@@ -21,7 +22,9 @@ public final class OptimizationFixCommands {
                 literal("optimizationfix")
                         .requires(source -> source.hasPermissionLevel(2))
                         .then(literal("stats").executes(context -> {
-                            String report = NbtMemoryOptimizer.getStatistics();
+                            String nbtReport = NbtMemoryOptimizer.getStatistics();
+                            String telemetryReport = MemoryBudgetGovernor.captureNow(context.getSource().getServer());
+                            String report = nbtReport + "\n" + telemetryReport;
                             String customLogPath;
                             try {
                                 customLogPath = CustomMemoryLogWriter.appendWarningReport(report);
@@ -49,13 +52,28 @@ public final class OptimizationFixCommands {
                             );
                             return 1;
                         }))
+                        .then(literal("trim").executes(context -> {
+                            long dropped = MemoryBudgetGovernor.trimOwnCachesManually();
+                            String message = "Optimization Fix cleared " + dropped
+                                    + " entries from its own bounded weak-value lookup indexes. "
+                                    + "No NBT/world data was deleted and no GC was forced.";
+                            OptimizationFix.LOGGER.warn("[OPTIMIZATIONFIX-GOVERNOR] {}", message);
+                            try {
+                                CustomMemoryLogWriter.appendWarningReport(message);
+                            } catch (IOException | SecurityException exception) {
+                                OptimizationFix.LOGGER.warn("[OPTIMIZATIONFIX-GOVERNOR] Could not append trim report to custom RAM log: {}",
+                                        exception.toString());
+                            }
+                            context.getSource().sendFeedback(() -> Text.literal(message), false);
+                            return 1;
+                        }))
                         .then(literal("reload").executes(context -> {
                             OptimizationFixConfig.load();
                             context.getSource().sendFeedback(
                                     () -> Text.literal("Optimization Fix config reloaded from "
                                             + OptimizationFixConfig.getConfigPath()
-                                            + "\nInterner counters were reset. Compact-map counter remains cumulative; "
-                                            + "ModernFix Mixin compatibility is fixed at startup."),
+                                            + "\nInterner counters were reset. Governor settings apply immediately. "
+                                            + "ModernFix Mixin compatibility is fixed at startup; restart to change it."),
                                     false
                             );
                             return 1;

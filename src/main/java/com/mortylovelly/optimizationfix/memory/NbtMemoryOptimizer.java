@@ -86,7 +86,9 @@ public final class NbtMemoryOptimizer {
         WeakValueInterner<String> keys = nbtKeyInterner;
         StringBuilder report = new StringBuilder(2600);
 
-        String modVersion = FabricLoader.getInstance().getModContainer("optimizationfix")\n                .map(container -> container.getMetadata().getVersion().getFriendlyString())\n                .orElse("unknown");\n        append(report, "OPTIMIZATIONFIX MEMORY REPORT (modVersion=" + modVersion + ")");
+        String modVersion = FabricLoader.getInstance().getModContainer("optimizationfix")
+                .map(container -> container.getMetadata().getVersion().getFriendlyString())
+                .orElse("unknown");\n        append(report, "OPTIMIZATIONFIX MEMORY REPORT (modVersion=" + modVersion + ")");
         append(report, "Effective switches: nbtStringValues=" + OptimizationFixConfig.deduplicateNbtStrings
                 + ", nbtCompoundKeys=" + OptimizationFixConfig.deduplicateNbtKeys
                 + " (configured=" + OptimizationFixConfig.deduplicateNbtKeysConfigured + ")"

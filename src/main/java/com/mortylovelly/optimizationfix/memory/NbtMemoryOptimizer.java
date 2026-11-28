@@ -2,6 +2,7 @@ package com.mortylovelly.optimizationfix.memory;
 
 import com.mortylovelly.optimizationfix.config.OptimizationFixConfig;
 import net.minecraft.nbt.NbtString;
+import net.fabricmc.loader.api.FabricLoader;
 
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
@@ -85,7 +86,7 @@ public final class NbtMemoryOptimizer {
         WeakValueInterner<String> keys = nbtKeyInterner;
         StringBuilder report = new StringBuilder(2600);
 
-        append(report, "OPTIMIZATIONFIX MEMORY REPORT v0.3.0");
+        String modVersion = FabricLoader.getInstance().getModContainer("optimizationfix")\n                .map(container -> container.getMetadata().getVersion().getFriendlyString())\n                .orElse("unknown");\n        append(report, "OPTIMIZATIONFIX MEMORY REPORT (modVersion=" + modVersion + ")");
         append(report, "Effective switches: nbtStringValues=" + OptimizationFixConfig.deduplicateNbtStrings
                 + ", nbtCompoundKeys=" + OptimizationFixConfig.deduplicateNbtKeys
                 + " (configured=" + OptimizationFixConfig.deduplicateNbtKeysConfigured + ")"

@@ -114,7 +114,7 @@ public final class MemoryBudgetGovernor {
         double fraction = MemoryPressurePolicy.usageFraction(used, max);
         latestHeapFraction = fraction;
 
-        append(report, "MEMORY BUDGET GOVERNOR v0.3.0");
+        String modVersion = FabricLoader.getInstance().getModContainer("optimizationfix")\n                .map(container -> container.getMetadata().getVersion().getFriendlyString())\n                .orElse("unknown");\n        append(report, "MEMORY BUDGET GOVERNOR (modVersion=" + modVersion + ")");
         append(report, "Heap: used=" + formatBytes(used)
                 + ", committed=" + formatBytes(heap == null ? -1L : heap.getCommitted())
                 + ", max=" + formatBytes(max)

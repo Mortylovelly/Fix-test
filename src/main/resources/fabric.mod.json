@@ -3,7 +3,7 @@
   "id": "optimizationfix",
   "version": "${version}",
   "name": "Optimization Fix",
-  "description": "Memory optimizations, memory-budget telemetry and safe cache pressure handling for Minecraft 1.20.1.",
+  "description": "Memory optimizations, memory-budget telemetry and on-demand JFR allocation profiling for Minecraft 1.20.1.",
   "authors": ["Mortylovelly"],
   "contact": {
     "sources": "https://github.com/Mortylovelly/Fix-test"

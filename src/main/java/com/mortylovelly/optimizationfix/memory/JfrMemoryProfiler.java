@@ -571,6 +571,13 @@ public final class JfrMemoryProfiler {
         return bytes + " B";
     }
 
+    private static String formatSignedCount(long count) {
+        if (count > 0L) {
+            return "+" + count;
+        }
+        return Long.toString(count);
+    }
+
     private static String formatSignedBytes(long bytes) {
         if (bytes > 0L) {
             return "+" + formatBytes(bytes);

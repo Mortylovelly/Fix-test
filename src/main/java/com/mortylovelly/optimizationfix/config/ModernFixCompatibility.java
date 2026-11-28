@@ -11,9 +11,12 @@ import java.util.Properties;
 /**
  * Detects ModernFix's NBT memory patch so Optimization Fix does not install
  * a second NbtCompound map/key optimization over the same classes.
+ * The result is cached on first use because Mixin decisions cannot be changed
+ * after the game has started.
  */
 public final class ModernFixCompatibility {
     private static final String PROPERTY = "mixin.perf.nbt_memory_usage";
+    private static volatile Status cachedStatus;
 
     private ModernFixCompatibility() {
     }
@@ -22,6 +25,18 @@ public final class ModernFixCompatibility {
     }
 
     public static Status inspect() {
+        Status current = cachedStatus;
+        if (current != null) return current;
+
+        synchronized (ModernFixCompatibility.class) {
+            if (cachedStatus == null) {
+                cachedStatus = detectAtStartup();
+            }
+            return cachedStatus;
+        }
+    }
+
+    private static Status detectAtStartup() {
         try {
             if (!FabricLoader.getInstance().isModLoaded("modernfix")) {
                 return new Status(false, false, "ModernFix not installed");

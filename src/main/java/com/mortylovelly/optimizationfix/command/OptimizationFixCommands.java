@@ -54,7 +54,8 @@ public final class OptimizationFixCommands {
                             context.getSource().sendFeedback(
                                     () -> Text.literal("Optimization Fix config reloaded from "
                                             + OptimizationFixConfig.getConfigPath()
-                                            + "\nInterners and counters have been reset."),
+                                            + "\nInterner counters were reset. Compact-map counter remains cumulative; "
+                                            + "ModernFix Mixin compatibility is fixed at startup."),
                                     false
                             );
                             return 1;

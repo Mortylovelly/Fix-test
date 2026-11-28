@@ -303,8 +303,7 @@ public final class JfrMemoryProfiler {
         long gcCount = 0L;
         long gcDurationNanos = 0L;
         long longestPauseNanos = 0L;
-        long lastHeapBeforeGc = -1L;
-        long lastHeapAfterGc = -1L;
+        GcHeapTrend gcHeapTrend = new GcHeapTrend();
         long threadStatsEvents = 0L;
         long retainedCensusRows = 0L;
 
@@ -334,14 +333,12 @@ public final class JfrMemoryProfiler {
                         }
                     }
                 } else if ("jdk.GCHeapSummary".equals(eventName)) {
-                    if (event.hasField("when") && event.hasField("heapUsed")) {
-                        String when = event.getString("when");
-                        long heapUsed = Math.max(0L, event.getLong("heapUsed"));
-                        if ("Before GC".equalsIgnoreCase(when)) {
-                            lastHeapBeforeGc = heapUsed;
-                        } else if ("After GC".equalsIgnoreCase(when)) {
-                            lastHeapAfterGc = heapUsed;
-                        }
+                    if (event.hasField("gcId") && event.hasField("when") && event.hasField("heapUsed")) {
+                        gcHeapTrend.add(
+                                event.getInt("gcId"),
+                                event.getString("when"),
+                                event.getLong("heapUsed")
+                        );
                     }
                 } else if ("jdk.ThreadAllocationStatistics".equals(eventName)) {
                     threadStatsEvents = saturatedAdd(threadStatsEvents, 1L);
@@ -379,9 +376,8 @@ public final class JfrMemoryProfiler {
         appendTop(report, bySite, 15);
         append(report, "GC events=" + gcCount
                 + ", totalGcDuration=" + formatDuration(gcDurationNanos)
-                + ", longestReportedPause=" + formatDuration(longestPauseNanos)
-                + ", lastHeapBeforeGC=" + formatBytes(lastHeapBeforeGc)
-                + ", lastHeapAfterGC=" + formatBytes(lastHeapAfterGc));
+                + ", longestReportedPause=" + formatDuration(longestPauseNanos));
+        appendGcHeapTrend(report, gcHeapTrend);
         append(report, "ThreadAllocationStatistics events=" + threadStatsEvents);
 
         if (mode == ProfileMode.RETAINED) {
@@ -475,6 +471,35 @@ public final class JfrMemoryProfiler {
         }
     }
 
+    private static void appendGcHeapTrend(StringBuilder report, GcHeapTrend trend) {
+        append(report, "GCHeapSummary snapshots paired by gcId:");
+        append(report, "  rows: beforeGC=" + trend.beforeEvents()
+                + ", afterGC=" + trend.afterEvents()
+                + ", pairedGcIds=" + trend.pairedGcSnapshots()
+                + ", trackedGcIds=" + trend.trackedGcIds()
+                + " (maximum retained=" + GcHeapTrend.MAX_TRACKED_GCS + ")");
+        if (trend.afterGcSnapshots() == 0) {
+            append(report, "  No post-GC heap usage snapshot was recorded in this profile.");
+            return;
+        }
+
+        append(report, "  first after-GC: gcId=" + trend.firstAfterGcId()
+                + ", heapUsed=" + formatBytes(trend.firstAfterGcUsage()));
+        append(report, "  latest after-GC: gcId=" + trend.latestAfterGcId()
+                + ", heapUsed=" + formatBytes(trend.latestAfterGcUsage()));
+        append(report, "  first-to-latest change=" + formatSignedBytes(trend.firstToLatestDelta())
+                + ", minimumAfterGC=" + formatBytes(trend.minimumAfterGcUsage())
+                + ", maximumAfterGC=" + formatBytes(trend.maximumAfterGcUsage()));
+        if (trend.afterGcSnapshots() == 1) {
+            append(report, "  Only one after-GC snapshot exists; a trend cannot be calculated.");
+        } else {
+            append(report, "  Trend scope: " + trend.afterGcSnapshots()
+                    + " post-GC snapshots in the retained GC-id window.");
+        }
+        append(report, "  This is total heap usage after each recorded GC, not old-generation-only live set. "
+                + "Different GC types can produce different values; one profile is not proof of a memory leak.");
+    }
+
     private static void appendCensusTop(
             StringBuilder report,
             List<Map.Entry<String, Long>> values,
@@ -540,6 +565,16 @@ public final class JfrMemoryProfiler {
             return String.format(Locale.ROOT, "%.2f KiB", bytes / 1024.0D);
         }
         return bytes + " B";
+    }
+
+    private static String formatSignedBytes(long bytes) {
+        if (bytes > 0L) {
+            return "+" + formatBytes(bytes);
+        }
+        if (bytes < 0L) {
+            return "-" + formatBytes(-bytes);
+        }
+        return "0 B";
     }
 
     private static String formatDuration(long nanos) {

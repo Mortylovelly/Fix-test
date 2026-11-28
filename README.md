@@ -3,8 +3,25 @@
 **Optimization Fix** — memory optimization and measurement mod for **Minecraft 1.20.1 / Fabric / Java 17**.
 
 - Mod ID: `optimizationfix`
-- Current version: `0.5.0`
+- Current version: `0.6.0`
 - Repository: https://github.com/Mortylovelly/Fix-test
+
+## 0.6.0 — GC heap usage trend
+
+The profiler now pairs `jdk.GCHeapSummary` events by their `gcId` and keeps a bounded window of the newest 128 GC IDs. This avoids treating a "before GC" row from one collection as the matching "after GC" row from another.
+
+The report includes:
+- number of before-GC and after-GC rows;
+- number of GC IDs for which both phases were captured;
+- earliest and latest post-GC heap usage in the retained window;
+- signed change from the first to latest post-GC snapshot;
+- minimum and maximum post-GC heap usage in that window.
+
+This information is included in both allocation and retained profiles because both already record `jdk.GCHeapSummary`. It is collected only while a user-started profile is running; no continuous tick-time tracking was added.
+
+**Interpretation limit:** this is total heap usage after each recorded collection, not an old-generation-only live-set measurement. Young, mixed and full collections can produce different post-GC values. A positive first-to-latest change in one short profile does not prove a leak. Compare multiple runs under the same world, route, duration, GC pattern and mod configuration.
+
+The profiler still does not request garbage collection, unload chunks, alter the world or change memory settings.
 
 ## 0.5.0 — Retained heap class census
 
@@ -106,7 +123,7 @@ At stop, writing and analysis run on a small daemon worker so parsing the JFR fi
 - total `ObjectAllocationSample.weight` grouped by object class;
 - top allocation sites, using the first non-JDK stack frame;
 - GC event count and total / longest reported pauses;
-- last recorded heap usage before and after GC, when those events exist.
+- post-GC heap usage snapshots paired by GC ID, including first/latest values, signed change, and min/max across a bounded window.
 
 **Important:** JFR allocation sampling is statistical. The `weight` field represents the allocation pressure attributed to a sample; it is not an exact log of every Java `new`, and it is not current retained heap. Use it to compare hot classes and stack proportions, then use Mission Control to inspect details.
 
@@ -167,7 +184,8 @@ The report distinguishes:
 - approximate thread-allocation rate;
 - loaded chunks and theoretical vertical section slots;
 - sampled allocation classes/stacks from JFR;
-- latest post-GC class counts/sizes from retained mode.
+- latest post-GC class counts/sizes from retained mode;
+- post-GC heap usage trend paired by GC ID across the profile window.
 
 Estimated duplicate bytes are **not measured freed RAM**, not a reduction in current heap, and not a promise that the garbage collector reclaimed those bytes. The original input Java String exists before `NbtString.of` is called. No single metric should be subtracted from another across heap, process virtual memory, physical RAM, GPU memory or caches.
 

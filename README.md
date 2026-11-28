@@ -22,9 +22,9 @@ Default limits remain 4,096 entries per interner and 128 characters per indexed 
 
 ### 3. Compact NBT compound maps
 
-The experiment is enabled in the Optimization Fix config by default. It uses a fastutil open-addressing map for newly created compounds when ModernFix is absent or its NBT memory patch is explicitly disabled.
+The experiment is enabled in the Optimization Fix config by default. It uses a fastutil array-backed map for newly created compounds. Empty and very small compounds avoid allocating a full hash table; the array-backed map grows as entries are added and preserves insertion order.
 
-**Automatic compatibility:** if ModernFix is installed and `mixin.perf.nbt_memory_usage` is active (the ModernFix default), Optimization Fix skips both its own compound-key and compact-map mixins. ModernFix already provides the overlapping implementation: key-name deduplication and a compact map for small compounds. The independent `NbtString` value interner remains active.
+**Automatic compatibility:** if ModernFix is installed and `mixin.perf.nbt_memory_usage` is active (the default in the 1.20.1 ModernFix configuration), Optimization Fix skips both its own compound-key and compact-map mixins. ModernFix already provides the overlapping implementation: key-name deduplication and a compact map for small compounds. The independent `NbtString` value interner remains active.
 
 The Mixin plugin makes this decision before applying the mixins. The report states whether ModernFix was detected, whether its patch is active, and which Optimization Fix features are active.
 
@@ -46,6 +46,7 @@ The existing Minecraft AI Agent custom-log overlay can filter the entries by WAR
 
 The report includes:
 - NBT lookups, early hits, misses, late race reuses, indexes, collisions, skipped values and live cache entries;
+- effective and configured states of the NBT value/key/compact-map optimizations;
 - exact count of NBT string wrapper allocations avoided by the pre-factory cache hit;
 - estimated duplicate object-graph bytes not retained, based on the active Java 17 HotSpot layout options;
 - current JVM heap used/committed/max, old generation and GC totals;
@@ -89,7 +90,7 @@ The mod only changes NBT string canonicalization and, where not already handled 
 
 Vanilla Minecraft already caches numeric NBT scalar values; this mod does not add a redundant second cache for those types. FerriteCore and ModernFix also implement optimizations in other memory-heavy areas; duplicating those systems here would add overhead and compatibility risk.
 
-The design uses bounded caches and weak values rather than unbounded global pools. The custom NBT map is still experimental because some third-party mods may make assumptions about the concrete Map implementation or iteration order. With ModernFix's NBT patch enabled, that experiment is not applied by this mod.
+The design uses bounded caches and weak values rather than unbounded global pools. The custom NBT map is still experimental because some third-party mods may make assumptions about the concrete Map implementation. With ModernFix's NBT patch enabled, that experiment is not applied by this mod.
 
 ## Build and verification
 

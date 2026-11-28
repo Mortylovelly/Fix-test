@@ -18,6 +18,7 @@ public final class OptimizationFixConfig {
 
     public static volatile boolean deduplicateNbtStrings = true;
     public static volatile boolean deduplicateNbtKeys = true;
+    public static volatile boolean deduplicateNbtKeysConfigured = true;
     public static volatile boolean compactNbtCompoundMaps = true;
     public static volatile boolean compactNbtCompoundMapsConfigured = true;
     public static volatile boolean modernFixDetected;
@@ -68,7 +69,7 @@ public final class OptimizationFixConfig {
         }
 
         boolean configuredStringDedup = readBoolean(properties, "nbt.deduplicate_strings", true);
-        boolean configuredKeyDedup = readBoolean(properties, "nbt.deduplicate_compound_keys", true);
+        deduplicateNbtKeysConfigured = readBoolean(properties, "nbt.deduplicate_compound_keys", true);
         compactNbtCompoundMapsConfigured =
                 readBoolean(properties, "experimental.compact_compound_maps", true);
 
@@ -83,7 +84,7 @@ public final class OptimizationFixConfig {
         deduplicateNbtStrings = configuredStringDedup;
         // ModernFix performs both operations when its NBT memory patch is active.
         // Suppress duplicate key canonicalization and map replacement in that case.
-        deduplicateNbtKeys = configuredKeyDedup && !modernFixNbtMemoryUsage;
+        deduplicateNbtKeys = deduplicateNbtKeysConfigured && !modernFixNbtMemoryUsage;
         compactNbtCompoundMaps = compactNbtCompoundMapsConfigured && !modernFixNbtMemoryUsage;
 
         NbtMemoryOptimizer.configure(maxHashEntries, maxStringLength);
@@ -91,7 +92,7 @@ public final class OptimizationFixConfig {
                 "Loaded config: strings={}, keys={} (configured={}), compactMaps={} (configured={}), ModernFix={}, ModernFix NBT patch={} ({})",
                 deduplicateNbtStrings,
                 deduplicateNbtKeys,
-                configuredKeyDedup,
+                deduplicateNbtKeysConfigured,
                 compactNbtCompoundMaps,
                 compactNbtCompoundMapsConfigured,
                 modernFixDetected,

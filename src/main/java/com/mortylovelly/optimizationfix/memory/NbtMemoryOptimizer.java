@@ -66,6 +66,11 @@ public final class NbtMemoryOptimizer {
         StringBuilder report = new StringBuilder(2400);
 
         append(report, "OPTIMIZATIONFIX MEMORY REPORT v0.2.0");
+        append(report, "Effective switches: nbtStringValues=" + OptimizationFixConfig.deduplicateNbtStrings
+                + ", nbtCompoundKeys=" + OptimizationFixConfig.deduplicateNbtKeys
+                + " (configured=" + OptimizationFixConfig.deduplicateNbtKeysConfigured + ")"
+                + ", compactArrayMaps=" + OptimizationFixConfig.compactNbtCompoundMaps
+                + " (configured=" + OptimizationFixConfig.compactNbtCompoundMapsConfigured + ")");
         append(report, "NBT strings: lookups=" + strings.getLookupCount()
                 + ", preFactoryHits=" + strings.getLookupHitCount()
                 + ", misses=" + strings.getLookupMissCount()
@@ -90,12 +95,11 @@ public final class NbtMemoryOptimizer {
                 + ", compound keys=" + MemoryFootprintEstimator.formatBytes(keys.getEstimatedAvoidedBytes())
                 + ", combined=" + MemoryFootprintEstimator.formatBytes(
                         strings.getEstimatedAvoidedBytes() + keys.getEstimatedAvoidedBytes()));
-        append(report, "Compact NBT compound maps: configured="
-                + OptimizationFixConfig.compactNbtCompoundMapsConfigured
-                + ", active=" + OptimizationFixConfig.compactNbtCompoundMaps
-                + ", created=" + compactCompoundMapCount.sum());
+        append(report, "Compact NBT array maps: created=" + compactCompoundMapCount.sum()
+                + " (only counts maps created by this mod; zero is expected when ModernFix owns the patch)");
         append(report, "ModernFix: detected=" + OptimizationFixConfig.modernFixDetected
                 + ", nbt_memory_usage=" + OptimizationFixConfig.modernFixNbtMemoryUsage
+                + ", source=" + OptimizationFixConfig.modernFixCompatibilitySource
                 + ", duplicate key/map mixins suppressed=" + OptimizationFixConfig.modernFixNbtMemoryUsage);
         append(report, "JVM string deduplication (UseStringDeduplication)="
                 + MemoryFootprintEstimator.stringDeduplicationStatus());

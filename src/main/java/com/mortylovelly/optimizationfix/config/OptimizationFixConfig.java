@@ -16,10 +16,12 @@ public final class OptimizationFixConfig {
     private static final Path CONFIG_PATH =
             FabricLoader.getInstance().getConfigDir().resolve("optimizationfix.properties");
 
+    // Compound mixins are fail-closed until onInitialize has read the complete config
+    // and cached ModernFix's compatibility state.
     public static volatile boolean deduplicateNbtStrings = true;
-    public static volatile boolean deduplicateNbtKeys = true;
+    public static volatile boolean deduplicateNbtKeys = false;
     public static volatile boolean deduplicateNbtKeysConfigured = true;
-    public static volatile boolean compactNbtCompoundMaps = true;
+    public static volatile boolean compactNbtCompoundMaps = false;
     public static volatile boolean compactNbtCompoundMapsConfigured = true;
     public static volatile boolean modernFixDetected;
     public static volatile boolean modernFixNbtMemoryUsage;
@@ -53,8 +55,6 @@ public final class OptimizationFixConfig {
 
         int oldVersion = readInt(properties, "config.version", 0);
         if (oldVersion < CONFIG_VERSION) {
-            // 0.1.0 shipped this switch disabled by default. The user explicitly requested
-            // that the experiment be enabled; ModernFix is checked below before it can apply.
             properties.setProperty("experimental.compact_compound_maps", "true");
             properties.setProperty("config.version", Integer.toString(CONFIG_VERSION));
             needsWrite = true;
@@ -82,8 +82,6 @@ public final class OptimizationFixConfig {
         modernFixCompatibilitySource = compatibility.source();
 
         deduplicateNbtStrings = configuredStringDedup;
-        // ModernFix performs both operations when its NBT memory patch is active.
-        // Suppress duplicate key canonicalization and map replacement in that case.
         deduplicateNbtKeys = deduplicateNbtKeysConfigured && !modernFixNbtMemoryUsage;
         compactNbtCompoundMaps = compactNbtCompoundMapsConfigured && !modernFixNbtMemoryUsage;
 

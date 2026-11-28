@@ -19,8 +19,7 @@ public final class OptimizationFixConfig {
     public static volatile boolean deduplicateNbtKeys = true;
     public static volatile boolean compactNbtCompoundMaps = false;
 
-    private static volatile int maxHashBuckets = 8192;
-    private static volatile int maxCollisionBucketSize = 4;
+    private static volatile int maxHashEntries = 4096;
     private static volatile int maxStringLength = 128;
 
     private OptimizationFixConfig() {
@@ -46,11 +45,10 @@ public final class OptimizationFixConfig {
         deduplicateNbtKeys = readBoolean(properties, "nbt.deduplicate_compound_keys", true);
         compactNbtCompoundMaps = readBoolean(properties, "experimental.compact_compound_maps", false);
 
-        maxHashBuckets = clamp(readInt(properties, "interner.max_hash_buckets", 8192), 256, 65536);
-        maxCollisionBucketSize = clamp(readInt(properties, "interner.max_collision_bucket_size", 4), 1, 16);
+        maxHashEntries = clamp(readInt(properties, "interner.max_entries_per_type", 4096), 256, 32768);
         maxStringLength = clamp(readInt(properties, "interner.max_string_length", 128), 8, 1024);
 
-        NbtMemoryOptimizer.configure(maxHashBuckets, maxCollisionBucketSize, maxStringLength);
+        NbtMemoryOptimizer.configure(maxHashEntries, maxStringLength);
         OptimizationFix.LOGGER.info("Loaded config from {}", CONFIG_PATH);
     }
 
@@ -59,8 +57,7 @@ public final class OptimizationFixConfig {
         defaults.setProperty("nbt.deduplicate_strings", "true");
         defaults.setProperty("nbt.deduplicate_compound_keys", "true");
         defaults.setProperty("experimental.compact_compound_maps", "false");
-        defaults.setProperty("interner.max_hash_buckets", "8192");
-        defaults.setProperty("interner.max_collision_bucket_size", "4");
+        defaults.setProperty("interner.max_entries_per_type", "4096");
         defaults.setProperty("interner.max_string_length", "128");
 
         try (Writer writer = Files.newBufferedWriter(CONFIG_PATH)) {

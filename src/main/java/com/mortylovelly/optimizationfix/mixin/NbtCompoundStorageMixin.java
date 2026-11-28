@@ -1,8 +1,7 @@
 package com.mortylovelly.optimizationfix.mixin;
 
 import com.mortylovelly.optimizationfix.config.OptimizationFixConfig;
-import com.mortylovelly.optimizationfix.memory.NbtMemoryOptimizer;
-import it.unimi.dsi.fastutil.objects.Object2ObjectArrayMap;
+import com.mortylovelly.optimizationfix.memory.AdaptiveNbtCompoundMap;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import org.spongepowered.asm.mixin.Final;
@@ -16,8 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.Map;
 
 /**
- * Optional experiment: use an array-backed map for newly created compounds.
- * Small NBT compounds are common and do not need a full hash-table allocation.
+ * Optional experiment: compact array storage for tiny compounds, with hash-map promotion.
  */
 @Mixin(NbtCompound.class)
 public abstract class NbtCompoundStorageMixin {
@@ -27,11 +25,10 @@ public abstract class NbtCompoundStorageMixin {
     private Map<String, NbtElement> entries;
 
     @Inject(method = "<init>()V", at = @At("RETURN"))
-    private void optimizationfix$useCompactMap(CallbackInfo ci) {
+    private void optimizationfix$useAdaptiveMap(CallbackInfo ci) {
         if (!OptimizationFixConfig.compactNbtCompoundMaps) {
             return;
         }
-        this.entries = new Object2ObjectArrayMap<>();
-        NbtMemoryOptimizer.recordCompactCompoundMap();
+        this.entries = new AdaptiveNbtCompoundMap();
     }
 }

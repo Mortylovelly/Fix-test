@@ -14,6 +14,7 @@ public final class NbtMemoryOptimizer {
     private static volatile WeakValueInterner<NbtString> nbtStringInterner = createStringInterner(4096, 128);
     private static volatile WeakValueInterner<String> nbtKeyInterner = createKeyInterner(4096, 128);
     private static final LongAdder compactCompoundMapCount = new LongAdder();
+    private static final LongAdder promotedCompoundMapCount = new LongAdder();
 
     private NbtMemoryOptimizer() {
     }
@@ -60,6 +61,10 @@ public final class NbtMemoryOptimizer {
         compactCompoundMapCount.increment();
     }
 
+    public static void recordCompactCompoundMapPromotion() {
+        promotedCompoundMapCount.increment();
+    }
+
     public static String getStatistics() {
         WeakValueInterner<NbtString> strings = nbtStringInterner;
         WeakValueInterner<String> keys = nbtKeyInterner;
@@ -69,7 +74,7 @@ public final class NbtMemoryOptimizer {
         append(report, "Effective switches: nbtStringValues=" + OptimizationFixConfig.deduplicateNbtStrings
                 + ", nbtCompoundKeys=" + OptimizationFixConfig.deduplicateNbtKeys
                 + " (configured=" + OptimizationFixConfig.deduplicateNbtKeysConfigured + ")"
-                + ", compactArrayMaps=" + OptimizationFixConfig.compactNbtCompoundMaps
+                + ", compactAdaptiveMaps=" + OptimizationFixConfig.compactNbtCompoundMaps
                 + " (configured=" + OptimizationFixConfig.compactNbtCompoundMapsConfigured + ")");
         append(report, "NBT strings: lookups=" + strings.getLookupCount()
                 + ", preFactoryHits=" + strings.getLookupHitCount()
@@ -95,8 +100,9 @@ public final class NbtMemoryOptimizer {
                 + ", compound keys=" + MemoryFootprintEstimator.formatBytes(keys.getEstimatedAvoidedBytes())
                 + ", combined=" + MemoryFootprintEstimator.formatBytes(
                         strings.getEstimatedAvoidedBytes() + keys.getEstimatedAvoidedBytes()));
-        append(report, "Compact NBT array maps: created=" + compactCompoundMapCount.sum()
-                + " (only counts maps created by this mod; zero is expected when ModernFix owns the patch)");
+        append(report, "Adaptive NBT maps: compact maps created=" + compactCompoundMapCount.sum()
+                + ", promoted to hash maps=" + promotedCompoundMapCount.sum()
+                + ", promotion threshold=8 distinct keys");
         append(report, "ModernFix: detected=" + OptimizationFixConfig.modernFixDetected
                 + ", nbt_memory_usage=" + OptimizationFixConfig.modernFixNbtMemoryUsage
                 + ", source=" + OptimizationFixConfig.modernFixCompatibilitySource

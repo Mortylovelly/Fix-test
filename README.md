@@ -20,13 +20,13 @@ NBT string values and, when not already handled by ModernFix, compound keys use 
 
 Default limits remain 4,096 entries per interner and 128 characters per indexed value.
 
-### 3. Compact NBT compound maps
+### 3. Adaptive NBT compound maps
 
-The experiment is enabled in the Optimization Fix config by default. It uses a fastutil array-backed map for newly created compounds. Empty and very small compounds avoid allocating a full hash table; the array-backed map grows as entries are added and preserves insertion order.
+The experiment is enabled in the Optimization Fix config by default. Newly created compounds use a compact array-backed map while they contain up to eight distinct keys. When a ninth distinct key is added, the map promotes once to a fastutil open-addressing hash map. This keeps small compounds compact without forcing linear-time lookup on larger compounds.
 
-**Automatic compatibility:** if ModernFix is installed and `mixin.perf.nbt_memory_usage` is active (the default in the 1.20.1 ModernFix configuration), Optimization Fix skips both its own compound-key and compact-map mixins. ModernFix already provides the overlapping implementation: key-name deduplication and a compact map for small compounds. The independent `NbtString` value interner remains active.
+**Automatic compatibility:** if ModernFix is installed and `mixin.perf.nbt_memory_usage` is active (the default in the 1.20.1 configuration), Optimization Fix skips both its own compound-key and adaptive-map mixins. ModernFix already provides the overlapping implementation: key-name deduplication and an array map for very small compounds. The independent `NbtString` value interner remains active.
 
-The Mixin plugin makes this decision before applying the mixins. The report states whether ModernFix was detected, whether its patch is active, and which Optimization Fix features are active.
+The Mixin plugin caches this decision at startup. Compound mixins are fail-closed until Optimization Fix has loaded and checked the config. The report states whether ModernFix was detected, whether its patch is active, and which Optimization Fix features are active.
 
 ### 4. Memory-effect report and custom RAM log
 
@@ -46,12 +46,13 @@ The existing Minecraft AI Agent custom-log overlay can filter the entries by WAR
 
 The report includes:
 - NBT lookups, early hits, misses, late race reuses, indexes, collisions, skipped values and live cache entries;
-- effective and configured states of the NBT value/key/compact-map optimizations;
+- effective and configured states of the NBT value/key/adaptive-map optimizations;
 - exact count of NBT string wrapper allocations avoided by the pre-factory cache hit;
 - estimated duplicate object-graph bytes not retained, based on the active Java 17 HotSpot layout options;
+- count of compact maps created and promoted to hash maps;
 - current JVM heap used/committed/max, old generation and GC totals;
 - G1 string-deduplication JVM flag state;
-- ModernFix overlap/compatibility state and compact-map activation count.
+- ModernFix overlap/compatibility state.
 
 **Important measurement limits:** the avoided-object-graph byte count is a cumulative estimate, not measured freed RAM, not instantaneous heap reduction, and not a promise that the garbage collector has reclaimed that amount. The original input String already exists before `NbtString.of` is called. The estimate uses a UTF-16-sized string payload as a conservative upper bound; Latin-1 Compact Strings use less. The JVM heap/GC values are a point-in-time snapshot. No forced GC is triggered.
 
@@ -78,11 +79,11 @@ interner.max_entries_per_type=4096
 interner.max_string_length=128
 ```
 
-The config migrates old 0.1.0 files to enable the requested compact-map experiment. The ModernFix compatibility check suppresses the overlapping mixins when ModernFix already supplies the feature. After editing ModernFix's setting, restart the game; mixin decisions are made at startup.
+The config migrates old 0.1.0 files to enable the requested adaptive-map experiment. The ModernFix compatibility check suppresses the overlapping mixins when ModernFix already supplies the feature. After editing ModernFix's setting, restart the game; mixin decisions are made at startup.
 
 Commands (permission level 2):
 - `/optimizationfix stats` — report, WARN entries and custom RAM log append.
-- `/optimizationfix reload` — reloads Optimization Fix config and resets interner counters.
+- `/optimizationfix reload` — reloads Optimization Fix config and resets interner counters. Mixin compatibility decisions are fixed at startup.
 
 ## Scope and compatibility
 
@@ -90,7 +91,7 @@ The mod only changes NBT string canonicalization and, where not already handled 
 
 Vanilla Minecraft already caches numeric NBT scalar values; this mod does not add a redundant second cache for those types. FerriteCore and ModernFix also implement optimizations in other memory-heavy areas; duplicating those systems here would add overhead and compatibility risk.
 
-The design uses bounded caches and weak values rather than unbounded global pools. The custom NBT map is still experimental because some third-party mods may make assumptions about the concrete Map implementation. With ModernFix's NBT patch enabled, that experiment is not applied by this mod.
+The design uses bounded caches and weak values rather than unbounded global pools. The custom NBT map is still experimental because third-party mods may make assumptions about the concrete backing-map type. With ModernFix's NBT patch enabled, this experiment is not applied by this mod.
 
 ## Build and verification
 

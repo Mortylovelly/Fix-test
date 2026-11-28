@@ -383,10 +383,14 @@ public final class JfrMemoryProfiler {
         if (mode == ProfileMode.RETAINED) {
             append(report, "ObjectCountAfterGC: enabled=" + retainedEventEnabled
                     + ", eventRowsRead=" + retainedCensusRows
+                    + ", snapshotsRetained=" + retainedCensus.snapshotCount()
+                    + ", firstGcId=" + (retainedCensus.firstGcId() < 0 ? "none" : retainedCensus.firstGcId())
                     + ", latestGcId=" + (retainedCensus.latestGcId() < 0 ? "none" : retainedCensus.latestGcId())
-                    + ", classGroups=" + retainedCensus.classGroups()
-                    + ", instancesInLatestSnapshot=" + retainedCensus.totalInstances()
-                    + ", bytesInLatestSnapshot=" + formatBytes(retainedCensus.totalBytes()));
+                    + ", classGroupsLatest=" + retainedCensus.classGroups()
+                    + ", instancesLatest=" + retainedCensus.totalInstances()
+                    + ", bytesLatest=" + formatBytes(retainedCensus.totalBytes())
+                    + ", instancesDeltaFirstToLatest=" + formatSignedCount(retainedCensus.instanceDelta())
+                    + ", bytesDeltaFirstToLatest=" + formatSignedBytes(retainedCensus.byteDelta()));
             append(report, "Top classes by bytes in the latest post-GC class census:");
             appendCensusTop(report, retainedCensus.topClassesByBytes(15), false);
             append(report, "Top classes by instance count in the latest post-GC class census:");
@@ -396,12 +400,12 @@ public final class JfrMemoryProfiler {
             } else if (retainedCensusRows == 0L) {
                 append(report, "No ObjectCountAfterGC rows were recorded. No suitable GC occurred during the window, or this collector/JVM did not emit the detailed census. The profiler did not request a GC.");
             } else {
-                append(report, "Retained census is the class count/size snapshot from the newest GC id recorded during this profile. It is not a root-path leak analysis and does not prove that any class is leaking.");
+                append(report, "Retained census keeps up to four separate GC-id snapshots. Deltas compare the oldest retained snapshot with the newest; snapshots are never summed. This short-window change is not proof of a leak and does not provide GC-root paths.");
             }
         }
 
         append(report, "Interpretation: ObjectAllocationSample.weight is a statistical sample weight, NOT an exact byte-by-byte allocation log. Compare proportions and hot stacks; do not treat it as current retained heap.");
-        append(report, "Interpretation: ObjectCountAfterGC rows are the JVM's per-class counts and byte sizes after an actual GC. They are a class census snapshot, not per-mod attribution and not a GC-root/reference path.");
+        append(report, "Interpretation: ObjectCountAfterGC rows are the JVM's per-class counts and byte sizes after actual GCs. The retained mode compares up to four distinct snapshots without summing them; a positive delta is only a lead for further investigation, not proof of a leak, per-mod attribution or a GC-root/reference path.");
         append(report, "Profiler overhead: allocation sampling with stack traces is enabled only during this requested short recording. Retained mode additionally enables a detailed per-class census after real GC events and can add GC pause/CPU overhead. Do not use either profile as an FPS/TPS benchmark.");
         append(report, "No heap dump, forced garbage collection, chunk unload or world modification was performed.");
         return report.toString();
